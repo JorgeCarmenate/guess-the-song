@@ -1,0 +1,9 @@
+# Exported boards and local media
+guess-the-song-board*.json
+*.mp3
+*.gif
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/

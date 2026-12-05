@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  <title>Guess the Song - Player</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="phone">
+  <div id="app"></div>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/net.js"></script>
+  <script>
+    (function () {
+      var G = window.G, el = G.el, clear = G.clear;
+      var app = document.getElementById('app');
+      var net = null, st = null, status = 'form', err = '';
+      var params = new URLSearchParams(location.search);
+      var saved = {};
+      try { saved = JSON.parse(sessionStorage.getItem('gts-player') || '{}'); } catch (e) { /* optional */ }
+
+      var me = { name: '', color: '#fff' };
+      var kicked = false;
+
+      var retries = 0, retryTimer = null;
+
+      /* quiet = silent reconnect: keep showing the game instead of the join form. */
+      function join(room, name, quiet) {
+        clearTimeout(retryTimer);
+        if (net) { try { net.destroy(); } catch (e) { /* already gone */ } }
+        if (!quiet) { status = 'connecting'; st = null; retries = 0; }
+        err = ''; kicked = false; draw();
+        saved = { room: room, name: name };
+        try { sessionStorage.setItem('gts-player', JSON.stringify(saved)); } catch (e) { /* optional */ }
+        var conn = net = G.clientNet(room, function (m) {
+          if (conn !== net || kicked) return;
+          if (m.t === 'reject') { err = m.reason; status = 'form'; }
+          else if (m.t === 'joined') { me = { name: name, color: m.color }; status = 'in'; retries = 0; }
+          else if (m.t === 'state') { st = m; status = 'in'; retries = 0; if (m.you && navigator.vibrate) navigator.vibrate(150); }
+          else if (m.t === 'kicked') {
+            kicked = true; st = null; status = 'form';
+            err = 'You were removed by the host. Pick a name and join again.';
+            document.body.classList.remove('you-buzzed');
+            setTimeout(function () { conn.destroy(); }, 100);
+          }
+          draw();
+        }, function (s, info) {
+          if (conn !== net || kicked) return;
+          if (s === 'open') conn.send({ t: 'join', name: name });
+          else if (status === 'in' && retries < 10) {
+            retries++;
+            retryTimer = setTimeout(function () { if (conn === net) join(room, name, true); }, 1500);
+          } else { status = 'form'; err = s === 'error' ? 'Could not find that room (' + (info || 'error') + ').' : 'Disconnected from the game.'; draw(); }
+        });
+      }
+
+      /* Phones freeze the page when locked; the link is usually dead on unlock, so reconnect. */
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && status === 'in' && !kicked) { retries = 0; join(saved.room, saved.name, true); }
+      });
+
+      function draw() {
+        clear(app);
+        var box = el('div', { className: 'phone-box' });
+        if (status === 'form' || status === 'connecting') {
+          var room = el('input', { type: 'text', placeholder: 'Room code', maxlength: '4', value: params.get('room') || saved.room || '', className: 'big-input' });
+          var name = el('input', { type: 'text', placeholder: 'Your name', maxlength: '14', value: saved.name || '', className: 'big-input' });
+          var go = el('button', { className: 'btn primary big', text: status === 'connecting' ? 'Connecting…' : 'Join game' });
+          go.disabled = status === 'connecting';
+          go.onclick = function () {
+            if (!room.value.trim() || !name.value.trim()) { err = 'Enter a room code and your name.'; draw(); return; }
+            join(room.value.trim().toUpperCase(), name.value.trim());
+          };
+          box.appendChild(el('h1', { className: 'gold', text: 'Guess the Song' }));
+          box.appendChild(room); box.appendChild(name); box.appendChild(go);
+          box.appendChild(el('p', { className: 'error', text: err }));
+        } else {
+          var s = st || { phase: 'lobby', score: 0, name: me.name, color: me.color, canBuzz: false };
+          var btn = el('button', { className: 'buzz', text: s.canBuzz ? 'BUZZ!' : (s.locked ? 'Locked out' : s.you ? "You're up!" : s.pos ? '#' + (s.pos + 1) + ' in line' : 'Wait…') });
+          btn.disabled = !s.canBuzz;
+          btn.onclick = function () { net.send({ t: 'buzz' }); if (navigator.vibrate) navigator.vibrate(60); };
+          var label = s.phase === 'lobby' ? 'Waiting for the host to start…'
+            : s.phase === 'judging' ? (s.you ? "You're up! Say your answer." : s.pos ? s.buzzer + " is answering. You're #" + (s.pos + 1) + ' in line.' : s.buzzer + ' is answering. Buzz to get in line!')
+            : s.phase === 'open' ? (s.locked ? 'You already guessed wrong' : 'Listen… buzz when you know it!')
+            : 'Waiting for the next song…';
+          box.appendChild(el('div', { className: 'phone-name', style: 'color:' + (s.color || '#fff'), text: s.name }));
+          box.appendChild(el('div', { className: 'gold phone-score', text: String(s.score) }));
+          box.appendChild(btn);
+          box.appendChild(el('p', { className: 'status', text: label }));
+          document.body.classList.toggle('you-buzzed', !!s.you);
+        }
+        app.appendChild(box);
+      }
+      draw();
+      if (saved.room && saved.name && params.get('room') === saved.room) join(saved.room, saved.name);
+    })();
+  </script>
+</body>
+</html>
